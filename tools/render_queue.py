@@ -6,9 +6,11 @@ Each queue/*.json is a brand_cards.py spec plus:
                                                           must be shared "Anyone with the link")
 Rendered images are written to "out" and the spec is deleted.
 
-Content Mill scheduler jobs (a different robot) are queue/cm_*.json files shaped:
+Content Mill / dashboard scheduler jobs are queue/cm_*.json or queue/db_*.json files shaped:
   {"fetch_url": "https://export-download.canva.com/...",
    "out": "media-mentions/content-mill/cm_<Post ID>_<YYYYMMDDHH>.png"}
+  (fetch_url may also be https://lh3.googleusercontent.com/d/<Drive id>=w2000 with a .jpg out,
+   and names may start db_ for the dashboard scheduler)
 They are handled first and separately: the Canva PNG is saved to "out" as-is and the job is
 deleted. A failed Content Mill job is reported and deleted but NEVER fails the run, so it can't
 block media-mention cards.
@@ -32,13 +34,17 @@ for path in specs:
         continue
     try:
         url, out = spec["fetch_url"], spec["out"]
-        if urllib.parse.urlparse(url).hostname != "export-download.canva.com":
-            raise ValueError("fetch_url must be a Canva export link")
-        if not re.fullmatch(r"media-mentions/content-mill/cm_[A-Za-z0-9._-]+\.png", out):
+        host = urllib.parse.urlparse(url).hostname
+        if host not in ("export-download.canva.com", "lh3.googleusercontent.com"):
+            raise ValueError("fetch_url must be a Canva export or Google Drive (lh3) link")
+        if not re.fullmatch(r"media-mentions/content-mill/(cm|db)_[A-Za-z0-9._-]+\.(png|jpg)", out):
             raise ValueError(f"bad out path {out!r}")
         data = urllib.request.urlopen(url, timeout=60).read()
-        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise ValueError("Canva link did not return a PNG (expired?)")
+        is_png, is_jpg = data.startswith(b"\x89PNG\r\n\x1a\n"), data.startswith(b"\xff\xd8\xff")
+        if not (is_png or is_jpg):
+            raise ValueError("link did not return an image (expired, or Drive file not shared?)")
+        if out.endswith(".png") != is_png:
+            raise ValueError("image type doesn't match the out extension (.png for Canva, .jpg for Drive)")
         dest = os.path.join(ROOT, out)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         open(dest, "wb").write(data)
